@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, List, ChevronDown, Bell, User, Users, Store, Wrench, Tag, LogOut, Phone, X, Camera, Pencil, Check, Lock, FileText, Menu } from 'lucide-react';
 import { signOut, onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
-import { auth } from '../firebase';
+import { auth, useFirestoreRecord } from '../firebase';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -89,6 +89,18 @@ export const Layout: React.FC<LayoutProps> = ({ children, currentView = 'categor
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [confirmNewPasswordInput, setConfirmNewPasswordInput] = useState('');
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(() => auth.currentUser);
+  const [logoRecord, setLogoRecord] = useFirestoreRecord<{ imageUrl: string | null }>(
+    'crm_state_maps',
+    'sidebar_top_left_logo',
+    () => {
+      try {
+        return { imageUrl: localStorage.getItem('sidebar_top_left_logo_image') };
+      } catch {
+        return { imageUrl: null };
+      }
+    }
+  );
+  const logoImageUrl = logoRecord?.imageUrl || null;
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null>(null);
   const [signatureImageUrl, setSignatureImageUrl] = useState<string | null>(null);
   const [profileName, setProfileName] = useState('');
@@ -118,6 +130,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, currentView = 'categor
       lastActive: 'Hôm qua, 18:45',
     },
   ]);
+  const logoFileInputRef = useRef<HTMLInputElement>(null);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const signatureFileInputRef = useRef<HTMLInputElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -178,15 +191,94 @@ export const Layout: React.FC<LayoutProps> = ({ children, currentView = 'categor
     onNavigate?.(view);
   };
 
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        const rawDataUrl = reader.result;
+        const saveLogoToDb = (dataUrl: string) => {
+          setLogoRecord({ imageUrl: dataUrl });
+          try {
+            localStorage.setItem('sidebar_top_left_logo_image', dataUrl);
+          } catch {
+            // Ignore storage quota errors
+          }
+        };
+
+        // Ensure image payload stays well within Firestore 1MB document limit
+        if (rawDataUrl.length > 350000) {
+          const img = new Image();
+          img.onload = () => {
+            const maxW = 600;
+            const maxH = 240;
+            let width = img.width || maxW;
+            let height = img.height || maxH;
+            const ratio = Math.min(maxW / width, maxH / height, 1);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, width, height);
+              const compressed = canvas.toDataURL('image/png');
+              saveLogoToDb(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
+            } else {
+              saveLogoToDb(rawDataUrl);
+            }
+          };
+          img.onerror = () => saveLogoToDb(rawDataUrl);
+          img.src = rawDataUrl;
+        } else {
+          saveLogoToDb(rawDataUrl);
+        }
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
   return (
     <div className="flex h-screen overflow-hidden bg-gray-50 text-gray-800 font-sans">
       {/* Sidebar */}
       <aside className="w-[260px] flex-shrink-0 border-r border-gray-200 bg-white flex flex-col">
-        {/* Logo */}
-        <div className="h-16 flex items-center justify-center px-6 border-b border-gray-200">
-          <div className="text-[#14A64A] font-bold text-2xl italic tracking-tighter flex items-center">
-            DU MỤC
-          </div>
+        {/* Logo / Image Upload Area */}
+        <div className="h-16 flex items-center justify-center px-4 border-b border-gray-200">
+          <input
+            ref={logoFileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleLogoFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => logoFileInputRef.current?.click()}
+            title="Nhấn để tải ảnh lên"
+            className="w-full h-11 rounded-md border border-dashed border-gray-300 hover:border-blue-500 bg-gray-50/70 hover:bg-blue-50/40 flex items-center justify-center overflow-hidden transition-colors cursor-pointer group relative"
+          >
+            {logoImageUrl ? (
+              <>
+                <img
+                  src={logoImageUrl}
+                  alt="ẢNH"
+                  className="w-full h-full object-contain"
+                />
+                <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5 text-white text-xs font-medium">
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Đổi ảnh</span>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 text-gray-500 group-hover:text-blue-600 transition-colors">
+                <Camera className="w-4 h-4" />
+                <span className="font-bold text-base tracking-wide">ẢNH</span>
+              </div>
+            )}
+          </button>
         </div>
 
         {/* Sidebar Search */}
